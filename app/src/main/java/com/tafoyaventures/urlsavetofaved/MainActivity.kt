@@ -36,7 +36,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -107,6 +109,7 @@ class MainActivity : ComponentActivity() {
         val send = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TITLE, title)
+            if (title.isNotBlank()) putExtra(Intent.EXTRA_SUBJECT, title.trim())
             putExtra(Intent.EXTRA_TEXT, body)
             clipData = android.content.ClipData.newPlainText("URL", body)
         }
@@ -150,7 +153,38 @@ private fun RelayScreen(
     var newTagLoading by remember { mutableStateOf(false) }
     var newTagError by remember { mutableStateOf<String?>(null) }
 
+    var duplicates by remember { mutableStateOf<Duplicates?>(null) }
+    var duplicateTagNames by remember { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var duplicateCheckFailed by remember { mutableStateOf(false) }
+    var duplicateJob by remember { mutableStateOf<Job?>(null) }
+
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+
+    fun clearDuplicates() {
+        duplicateJob?.cancel()
+        duplicates = null
+        duplicateCheckFailed = false
+    }
+
+    fun checkDuplicates(urls: List<String>) {
+        clearDuplicates()
+        if (!FavedSessionStore.isConfigured()) return
+        duplicateJob = scope.launch {
+            try {
+                val found = withContext(Dispatchers.IO) { findDuplicates(FavedApiClient.getItems(), urls) }
+                if (found.exact.any { it.tagIds.isNotEmpty() }) {
+                    duplicateTagNames = withContext(Dispatchers.IO) {
+                        FavedApiClient.getTags().associate { it.id to it.name }
+                    }
+                }
+                duplicates = found
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                duplicateCheckFailed = true
+            }
+        }
+    }
 
     fun loadTagsAndOpenPicker() {
         tagPickerError = null
@@ -255,6 +289,7 @@ private fun RelayScreen(
         url = normalized
         loading = true
         error = null
+        clearDuplicates()
 
         try {
             val metadata = withContext(Dispatchers.IO) {
@@ -269,6 +304,9 @@ private fun RelayScreen(
         } finally {
             loading = false
         }
+
+        // Check both: an older save may hold the shared URL or the canonical one.
+        checkDuplicates(listOf(normalized, url).distinct())
     }
 
     LaunchedEffect(initialUrl) {
@@ -292,7 +330,10 @@ private fun RelayScreen(
 
         OutlinedTextField(
             value = url,
-            onValueChange = { url = it },
+            onValueChange = {
+                url = it
+                clearDuplicates()
+            },
             label = { Text("URL") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
@@ -337,6 +378,12 @@ private fun RelayScreen(
 
         saveMessage?.let {
             Text(it, color = MaterialTheme.colorScheme.primary)
+        }
+
+        duplicates?.let { DuplicateNotice(it, duplicateTagNames) }
+
+        if (duplicateCheckFailed) {
+            Text("Couldn't check Faved", style = MaterialTheme.typography.bodySmall)
         }
 
         if (title.isNotBlank()) {

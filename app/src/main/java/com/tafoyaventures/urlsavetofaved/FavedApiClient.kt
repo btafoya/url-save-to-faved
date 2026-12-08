@@ -167,6 +167,30 @@ object FavedApiClient {
         return FavedTag(id = data.getInt("tag_id"), name = name, color = null, parentId = parentId, depth = 0)
     }
 
+    // ponytail: Faved has no search-by-URL endpoint, so this downloads the whole
+    // library — add a server endpoint if that gets slow.
+    fun getItems(): List<SavedItem> {
+        val serverUrl = requireServerUrl()
+        val request = Request.Builder().url("$serverUrl/api/items").build()
+
+        val json = withReauth { client.newCall(request).execute() }.use { response ->
+            if (!response.isSuccessful) error("Failed to load items: HTTP ${response.code}")
+            response.body?.string() ?: error("Empty response loading items.")
+        }
+
+        val array = JSONArray(json)
+        return (0 until array.length()).map { index ->
+            val row = array.getJSONObject(index)
+            val tags = row.optJSONArray("tags") ?: JSONArray()
+            SavedItem(
+                id = row.getInt("id"),
+                title = row.optString("title"),
+                url = row.getString("url"),
+                tagIds = (0 until tags.length()).map { tags.getInt(it) }
+            )
+        }
+    }
+
     fun createItem(title: String, url: String, description: String, image: String?, tagIds: List<Int>) {
         val serverUrl = requireServerUrl()
 

@@ -88,6 +88,40 @@ private fun highlightedTagName(name: String, query: String, highlightColor: Colo
 }
 
 @Composable
+fun DuplicateNotice(duplicates: Duplicates, tagNames: Map<Int, String>) {
+    var showSimilar by remember(duplicates) { mutableStateOf(false) }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (duplicates.exact.isNotEmpty()) {
+            Text(
+                "Already in Faved",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+            duplicates.exact.forEach { item ->
+                Text(item.title)
+                val names = item.tagIds.mapNotNull { tagNames[it] }
+                if (names.isNotEmpty()) {
+                    Text("Tags: ${names.joinToString()}", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+
+        if (duplicates.similar.isNotEmpty()) {
+            TextButton(onClick = { showSimilar = !showSimilar }) {
+                Text("${if (showSimilar) "Hide" else "Show"} similar from this site (${duplicates.similar.size})")
+            }
+            if (showSimilar) {
+                duplicates.similar.forEach { item ->
+                    Text(item.title)
+                    Text(item.url, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 fun FavedLoginDialog(
     initialServerUrl: String,
     initialUsername: String,
